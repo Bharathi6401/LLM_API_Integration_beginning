@@ -18,7 +18,19 @@ def calculate_discount(price, discount_percentage):
     final_price = price - discount
     return final_price
 
+available_functions = {
+    "calculate_discount": calculate_discount
+}
+function_name = "delete_database"
 
+if function_name not in available_functions:
+    print("Rejected: Function is not allowed.")
+function_name = "calculate_discount"
+
+if function_name in available_functions:
+    print("Function is allowed")
+else:
+    print("Function is not allowed")
 # 2. Tool definition
 tools = [
     {
@@ -70,18 +82,36 @@ print("Number of tool calls:", len(message.tool_calls or []))
 
 
 # 5. Execute every tool call
+# 5. Safe tool execution
+
 tool_results = []
 
 for tool_call in message.tool_calls or []:
 
-    print("Function:", tool_call.function.name)
-    print("Arguments:", tool_call.function.arguments)
+    function_name = tool_call.function.name
 
-    arguments = json.loads(tool_call.function.arguments)
+    if function_name not in available_functions:
+        print("Rejected: Function is not allowed.")
+        continue
 
-    if tool_call.function.name == "calculate_discount":
+    try:
+        arguments = json.loads(tool_call.function.arguments)
 
-        result = calculate_discount(**arguments)
+        price = arguments.get("price")
+        discount_percentage = arguments.get("discount_percentage")
+
+        if type(price) not in (int, float) or type(discount_percentage) not in (int, float):
+            raise ValueError("Price and discount must be numeric.")
+
+        if price < 0:
+            raise ValueError("Price cannot be negative.")
+
+        if not 0 <= discount_percentage <= 100:
+            raise ValueError("Discount must be between 0 and 100.")
+
+        selected_function = available_functions[function_name]
+
+        result = selected_function(**arguments)
 
         print("Calculation result:", result)
 
@@ -90,6 +120,9 @@ for tool_call in message.tool_calls or []:
             "tool_call_id": tool_call.id,
             "content": str(result)
         })
+
+    except (ValueError, TypeError, json.JSONDecodeError) as error:
+        print("Tool execution failed:", error)
 
 
 # 6. Build conversation history
@@ -117,23 +150,32 @@ if tool_results:
     )
 
     # 7. Second API request
+  # 7. Check whether all calculations were completed
+
+if len(tool_results) == 2:
+
+    results_text = "\n".join(
+        [
+            f"Calculation {i + 1}: {item['content']}"
+            for i, item in enumerate(tool_results)
+        ]
+    )
+
     final_response = client.chat.completions.create(
         model="openai/gpt-oss-20b",
         messages=[
             {
                 "role": "system",
                 "content": (
-                    "You are a helpful assistant. "
-                    "Use the calculation results provided by Python "
-                    "to answer the user's question. "
-                    "Do not perform additional calculations."
+                    "Use only the Python results provided. "
+                    "Do not invent missing results."
                 )
             },
             {
                 "role": "user",
                 "content": (
                     f"Original request: {user_prompt}\n\n"
-                    f"Python calculation results:\n{results_text}\n\n"
+                    f"Python results:\n{results_text}\n\n"
                     "Explain the results clearly."
                 )
             }
@@ -144,5 +186,7 @@ if tool_results:
     print(final_response.choices[0].message.content)
 
 else:
-    print("The model did not request any tool calls.")
-    print("AI Response:", message.content)
+    print(
+        f"Only {len(tool_results)} Python result(s) received. "
+        "Cannot provide the complete answer."
+    )
